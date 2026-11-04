@@ -1,0 +1,30 @@
+CDIG Week 2
+
+1. AUTOCORRELATION & THE SHORT PREAMBLE
+   - Short Preamble Structure: 10 repetitions of a 16-sample pattern (160 samples total).
+   - Cyclic Property: Comparing incoming samples with samples delayed by 16 lag positions results in high similarity.
+   - The Plateau: The flat region where autocorrelation c[n] remains elevated near 1.0 during the 10 repetitions of the short preamble.
+
+2. MOVING AVERAGE WINDOW (N_win)
+   - Function: Acts as a low-pass filter, smoothing the calculated autocorrelation values across a moving sample window.
+   - Default Setting: N_win = 48 samples.
+   - Small N_win (e.g., 8 samples): Plateau becomes jagged and noisy; fast reaction but susceptible to false drops below threshold.
+   - Large N_win (e.g., 128 samples): Plateau becomes very smooth but smeared/lagged; good noise rejection but delays frame start edge detection.
+
+3. OFDM SYNC SHORT BLOCK FUNCTIONALITY
+   - Role: Acts as a valve/gatekeeper for incoming stream samples.
+   - Below Threshold: Drops samples (treats them as background noise).
+   - Above Threshold: Opens valve when c[n] remains above threshold for a minimum number of samples (Min Plateau).
+   - Sample Transfer: Pipes a fixed maximum number of samples (Max Samples) to subsequent flowgraph blocks once triggered.
+
+4. PARAMETER EFFECTS
+   - Threshold (Default: 800m / 0.8):
+     - Set too low: Triggers on background noise (false positives).
+     - Set too high: Misses low-SNR frames (false negatives).
+   - Min Plateau (Default: 2): Ensures at least 2 consecutive samples exceed threshold before opening valve, preventing single noise spike triggers.
+   - Max Samples (Default: 5.2k samples): Sets total sample buffer size pushed down the pipeline per detected frame.
+
+5. IMPLEMENTATION LIMITATIONS
+   - Fixed Sample Dumping: While streaming the fixed Max Samples buffer, the block stops monitoring for new autocorrelation plateaus.
+   - Missed Back-to-Back Frames: Short consecutive frames (such as a CTS immediately following an RTS within SIFS timing) are missed because the valve remains locked open from the first frame.
+   - Matched Filter Trade-off: Autocorrelation uses 1 complex multiplication per sample. Matched filtering is more robust against noise but requires 16 complex multiplications per sample, making it too computationally heavy for continuous stream monitoring.

@@ -1,0 +1,79 @@
+CDIG Week 1
+
+1. SYSTEM BANDWIDTH AND SAMPLING PARAMETERS
+
+   - Bandwidth (BW): 20 MHz for 802.11a/g, 10 MHz for 802.11p DSRC.
+
+   - Sampling Rate (Fs): 20 Msps for 20 MHz channels (1 sample = 0.05 us).
+
+   - Symbol Duration: 4.0 us total per OFDM symbol.
+
+     - Useful Data Portion (FFT Window): 3.2 us (64 samples).
+
+     - Cyclic Prefix (CP): 0.8 us (16 samples).
+
+   - Total Samples per Symbol: 80 samples (16 CP + 64 data).
+
+
+
+2. SUBCARRIER DESIGN PARAMETERS
+
+   - FFT / IFFT Size: 64 subcarriers.
+
+   - Subcarrier Spacing (delta_f): 312.5 kHz (20 MHz / 64).
+
+   - Occupied Bandwidth: 16.6 MHz (52 active subcarriers * 312.5 kHz).
+
+   - Subcarrier Allocation (64 total):
+
+     - Data Subcarriers (48): Indices [-26..-22, -20..-8, -6..-1, 1..6, 8..20, 22..26]
+
+     - Pilot Subcarriers (4): Indices [-21, -7, 7, 21] (used for phase offset tracking)
+
+     - DC Subcarrier (1): Index 0 (blanked to avoid direct current hardware offset)
+
+     - Guard Bands (11): Indices [-32..-27] (6) and [27..31] (5) (blanked for spectral roll-off)
+
+
+
+3. GNU RADIO CORE CONCEPTS (SECTION 2.1)
+
+   - Stream Tagging: Annotates sample streams with metadata without disturbing data flow.
+
+     - OFDM Sync Long block: Adds tag marking the start of the first data sample.
+
+     - OFDM Decode Signal block: Adds tag with tuple (encoding, frame length) after decoding Signal Field.
+
+   - Message Passing: Handles asynchronous packet-based processing (PDUs) outside sample streams.
+
+   - Vectorized Library of Kernels (VOLK): Utilizes SIMD instructions to enable real-time 20 Msps processing on host CPUs.
+
+
+
+4. FRAME DETECTION & AUTOCORRELATION ARCHITECTURE (SECTION 2.2)
+
+   - Short Training Sequence: 10 repetitions of a 16-sample preamble pattern.
+
+   - Autocorrelation Numerator a[n]:
+
+     1. USRP stream branches into Delay block (18 samples) and direct path.
+
+     2. Delayed path passes to Complex Conjugate block.
+
+     3. Direct and conjugated delayed streams enter Multiply block (s[n] * conj(s[n+16])).
+
+     4. Product passes to Decimating FIR Filter (moving average sum over N_win = 48).
+
+     5. Output passes to Complex to Mag block to yield |a[n]|.
+
+   - Power Denominator p[n] (Power Normalization):
+
+     1. Direct USRP stream enters Complex to Mag^2 block (|s[n]|^2).
+
+     2. Stream enters Decimating FIR Filter (sum over N_win = 48) to yield total signal energy p[n].
+
+   - Autocorrelation Coefficient Ratio c[n]:
+
+     - Calculated via Divide block: c[n] = |a[n]| / p[n].
+
+     - Preamble presence causes c[n] to rise from ~0 (noise) to a high plateau near ~1.0.
