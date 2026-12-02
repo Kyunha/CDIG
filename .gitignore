@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+build/
+environment/env.sh
+environment/env.fish
+data/iq/*.fc32
+data/captures/*.pcap
+src/python/cdig80211/generated/*.py
+!src/python/cdig80211/generated/__init__.py
+src/grc/*.py
+src/python/cdig80211/generated/*.block.yml

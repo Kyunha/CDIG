@@ -1,0 +1,61 @@
+# Receiver Design
+
+## Signal Chain
+
+The receiver implements the paper's short-preamble detector followed by the
+canonical gr-ieee802-11 synchronization, FFT, equalization, and MAC decode chain.
+
+```text
+PlutoSDR or fc32 file
+  -> delay 16 / conjugate / moving-average correlation (48)
+  -> normalized energy (48 + 16)
+  -> sync_short(threshold, min_plateau)
+  -> sync_long(320) with 320-sample delayed branch
+  -> stream_to_vector(64)
+  -> FFT(64)
+  -> frame_equalizer(LS)
+  -> decode_mac
+  -> parse_mac
+  -> Wireshark connector -> pcap
+```
+
+The diagnostic flowgraph `src/grc/frontend_detector.grc` stops after the
+short-preamble detector so the threshold and plateau behavior can be inspected
+without loading gr-ieee802-11 blocks.
+
+## Parameters
+
+| Parameter | Value | Source |
+| --- | ---: | --- |
+| Sample rate | 20 MSps | 802.11a/g OFDM |
+| FFT / CP | 64 / 16 | 802.11a/g OFDM |
+| Correlation lag | 16 | short preamble repetition |
+| Correlation window | 48 | paper and upstream receiver |
+| Energy window | 64 | 48 + 16 |
+| Long-sync lookback | 320 | upstream `wifi_rx.grc` |
+| Sync threshold | 0.56 | upstream default |
+| Minimum plateau | 2 | upstream default |
+| Equalizer | LS | configurable 0-3 |
+
+## Offline Test Vector
+
+`src/python/cdig80211/generate_iq.py` drives the upstream `wifi_phy_hier`
+transmitter with deterministic MAC frames. It pads each packet with zeros via
+`foo.packet_pad2`, matching `wifi_tx.grc`. The padding is required: back-to-back
+frame bursts without idle samples cause the synchronization chain to lose
+frames during offline replay.
+
+The generator writes headerless complex float32 (`fc32`). The replay path uses
+the same receiver chain as the live Pluto path, replacing only the source block.
+
+## Validation
+
+`scripts/test.sh` runs:
+
+1. Stdlib unit tests for configuration and IQ inspection.
+2. Flowgraph contracts and `grcc` compilation.
+3. Offline BPSK 1/2 and QPSK 1/2 generation and decode.
+4. PCAP creation and header validation.
+
+Live Pluto testing remains a hardware step. Verify streaming at 20 MSps before
+trusting live captures; use offline IQ replay for controlled comparisons.
