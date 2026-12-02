@@ -7,6 +7,7 @@
   ##mmmm#  ##mmm##    mm##mm    ##mmm## 
     """"   """""      """"""      """"  
 ```
+
 # 802.11g Receiver
 
 IEEE 802.11g ERP-OFDM receiver for ADALM-Pluto on 2.4 GHz, built with GNU Radio and `gr-ieee802-11`.
@@ -32,25 +33,26 @@ source environment/env.sh # Use `source environment/env.fish` for fish
 bash scripts/test.sh
 bash scripts/generate_test_iq.sh --output data/iq/example.fc32 --duration 0.15
 bash scripts/run_rx.sh --iq data/iq/example.fc32 --pcap off --duration 3
-
 ```
 
 ### Live Capture
 
 ```bash
-bash scripts/run_rx.sh --channel 1 --gain 60 --pcap data/captures/wifi.pcap
-
+bash scripts/run_rx.sh --channel 1 --gain 60 --pcap data/captures/wifi.pcap --duration 30
 ```
+
+Omit `--duration` to run until `Ctrl+C`.
 
 ## GNU Radio Companion
 
 Launch GRC through the project wrapper so custom `gr-ieee802-11` and `gr-foo` blocks are detected:
 
 ```bash
-bash scripts/run_grc.sh          # Opens default flowgraph (or use: make grc)
+bash scripts/run_grc.sh
 bash scripts/run_grc.sh src/grc/frontend_detector.grc
-
 ```
+
+The first command opens the default receiver; `make grc` is equivalent.
 
 ## Repository Structure
 
@@ -60,7 +62,7 @@ bash scripts/run_grc.sh src/grc/frontend_detector.grc
 * `src/python/cdig80211/` — Headless Python receiver, CLI, and config.
 * `tests/` — Unit and flowgraph tests.
 * `docs/` — Block-by-block technical reference (`docs/block_reference.md`).
-* `notes/` — Project notes (`notes/limitacoes_paper.md`).
+* `notes/` — Paper limitations and weekly course notes.
 * `data/` — Offline IQ files (`iq/`) and PCAP captures (`captures/`).
 
 *(Note: `spectogram/` contains an early standalone spectrum-viewer exercise separate from the main receiver.)*
@@ -73,3 +75,10 @@ bash scripts/run_grc.sh src/grc/frontend_detector.grc
 * **FFT / Cyclic Prefix:** 64 / 16 samples
 * **Sync threshold / plateau:** `0.56` / `2` samples
 * **Equalizer:** Least Squares (`--chan-est`)
+
+## Limitations
+
+See `notes/limitacoes_paper.md` for the course-specific analysis. The main
+practical limitations are the paper's fixed receive buffer, missed back-to-back
+frames, short-sequence CFO estimation, sinc magnitude assumption, and PSK-only
+decoding.
