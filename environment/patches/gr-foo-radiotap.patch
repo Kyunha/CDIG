@@ -1,8 +1,8 @@
 diff --git a/grc/foo_wireshark_connector.block.yml b/grc/foo_wireshark_connector.block.yml
-index be33e84..104e6ff 100644
+index be33e84..c4a7e4e 100644
 --- a/grc/foo_wireshark_connector.block.yml
 +++ b/grc/foo_wireshark_connector.block.yml
-@@ -17,6 +17,21 @@ parameters:
+@@ -17,6 +17,28 @@ parameters:
      default: 'False'
      options: ['True', 'False']
      option_labels: [Enable, Disable]
@@ -21,19 +21,26 @@ index be33e84..104e6ff 100644
 +    dtype: real
 +    default: '20e6'
 +    hide: none
++-   id: use_sample_time
++    label: Use Sample Timestamps
++    dtype: bool
++    default: 'True'
++    options: ['True', 'False']
++    option_labels: [Sample Index, Wall Clock]
++    hide: none
  
  inputs:
  -   domain: message
-@@ -29,6 +44,6 @@ outputs:
+@@ -29,6 +51,6 @@ outputs:
  
  templates:
      imports: import foo
 -    make: foo.wireshark_connector(${tech}, ${debug})
-+    make: foo.wireshark_connector(${tech}, ${debug}, ${freq_hz}, ${chan_flags}, ${sample_rate_hz})
++    make: foo.wireshark_connector(${tech}, ${debug}, ${freq_hz}, ${chan_flags}, ${sample_rate_hz}, ${use_sample_time})
  
  file_format: 1
 diff --git a/include/foo/wireshark_connector.h b/include/foo/wireshark_connector.h
-index 34f84b1..db085cf 100644
+index 34f84b1..2d5b0c6 100644
 --- a/include/foo/wireshark_connector.h
 +++ b/include/foo/wireshark_connector.h
 @@ -19,6 +19,7 @@
@@ -51,15 +58,15 @@ index 34f84b1..db085cf 100644
 -	static sptr make(LinkType type, bool debug= false);
 +	static sptr make(LinkType type, bool debug= false,
 +			double freq_hz= 2412e6, uint16_t chan_flags= 0x00c0,
-+			double sample_rate_hz= 20e6);
++			double sample_rate_hz= 20e6, bool use_sample_time= true);
  };
  
  }  // namespace foo
 diff --git a/lib/wireshark_connector_impl.cc b/lib/wireshark_connector_impl.cc
-index 9d8f80c..4c71fde 100644
+index 9d8f80c..c4f80f8 100644
 --- a/lib/wireshark_connector_impl.cc
 +++ b/lib/wireshark_connector_impl.cc
-@@ -23,19 +23,26 @@
+@@ -23,19 +23,28 @@
  #include <chrono>
  #include <iostream>
  #include <iomanip>
@@ -73,7 +80,8 @@ index 9d8f80c..4c71fde 100644
  
 -wireshark_connector_impl::wireshark_connector_impl(LinkType type, bool debug) :
 +wireshark_connector_impl::wireshark_connector_impl(LinkType type, bool debug,
-+		double freq_hz, uint16_t chan_flags, double sample_rate_hz) :
++		double freq_hz, uint16_t chan_flags, double sample_rate_hz,
++		bool use_sample_time) :
  	block ("wireshark_connector",
  			gr::io_signature::make(0, 0, 0),
  			gr::io_signature::make(1, 1, sizeof(uint8_t))),
@@ -84,20 +92,24 @@ index 9d8f80c..4c71fde 100644
 +			d_freq_hz(freq_hz),
 +			d_chan_flags(chan_flags),
 +			d_sample_rate_hz(sample_rate_hz),
++			d_use_sample_time(use_sample_time),
 +			d_time_base(0.0) {
  
  	message_port_register_in(pmt::mp("in"));
  
-@@ -74,6 +81,28 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
+@@ -74,6 +83,31 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
  
  		// if crc is included ignore last 4 bytes
  		pmt::pmt_t dict = pmt::car(pdu);
 +
-+		// Derive the timestamp from the absolute input sample index attached
-+		// by the PHY so inter-frame spacing is preserved during offline replay.
++		// Optionally derive the timestamp from the absolute input sample
++		// index attached by the PHY so inter-frame spacing is preserved
++		// during offline replay. Live captures use wall-clock time because
++		// dropped USB samples are not represented in the index.
 +		pmt::pmt_t frame_sample =
 +			pmt::dict_ref(dict, pmt::mp("frame_sample"), pmt::PMT_NIL);
-+		if (pmt::is_uint64(frame_sample) && d_sample_rate_hz > 0.0) {
++		if (pmt::is_uint64(frame_sample) && d_use_sample_time &&
++				d_sample_rate_hz > 0.0) {
 +			double sample_time =
 +				double(pmt::to_uint64(frame_sample)) / d_sample_rate_hz;
 +			if (d_time_base == 0.0) {
@@ -117,7 +129,7 @@ index 9d8f80c..4c71fde 100644
  		pmt::pmt_t crc_inc = pmt::dict_ref(dict, pmt::mp("crc_included"), pmt::PMT_NIL);
  		if(pmt::is_bool(crc_inc) && pmt::is_true(crc_inc)) {
  			len -= 4;
-@@ -105,15 +134,18 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
+@@ -105,15 +139,18 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
  			}
  		}
  
@@ -140,7 +152,7 @@ index 9d8f80c..4c71fde 100644
  		}
  
  		// radiotap header
-@@ -123,7 +155,8 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
+@@ -123,7 +160,8 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
  		rhdr->bitmap      = 0x0000086e;
  		rhdr->flags       = 0;
  		rhdr->rate        = rate;
@@ -150,38 +162,39 @@ index 9d8f80c..4c71fde 100644
  		rhdr->signal      = signal;
  		rhdr->noise       = noise;
  		rhdr->antenna     = 1;
-@@ -293,6 +326,8 @@ wireshark_connector_impl::general_work(int noutput, gr_vector_int& ninput_items,
+@@ -293,6 +331,8 @@ wireshark_connector_impl::general_work(int noutput, gr_vector_int& ninput_items,
  }
  
  wireshark_connector::sptr
 -wireshark_connector::make(LinkType type, bool debug) {
 -	return gnuradio::get_initial_sptr(new wireshark_connector_impl(type, debug));
 +wireshark_connector::make(LinkType type, bool debug, double freq_hz,
-+		uint16_t chan_flags, double sample_rate_hz) {
++		uint16_t chan_flags, double sample_rate_hz, bool use_sample_time) {
 +	return gnuradio::get_initial_sptr(new wireshark_connector_impl(
-+			type, debug, freq_hz, chan_flags, sample_rate_hz));
++			type, debug, freq_hz, chan_flags, sample_rate_hz, use_sample_time));
  }
 diff --git a/lib/wireshark_connector_impl.h b/lib/wireshark_connector_impl.h
-index b12518e..558b8f9 100644
+index b12518e..27db5b4 100644
 --- a/lib/wireshark_connector_impl.h
 +++ b/lib/wireshark_connector_impl.h
-@@ -33,8 +33,14 @@ namespace foo {
+@@ -33,8 +33,15 @@ namespace foo {
  			int         d_msg_len;
  			char*       d_msg;
  			LinkType    d_link;
 +			double      d_freq_hz;
 +			uint16_t    d_chan_flags;
 +			double      d_sample_rate_hz;
++			bool        d_use_sample_time;
 +			double      d_time_base;
  		public:
 -			wireshark_connector_impl(LinkType type, bool debug);
 +			wireshark_connector_impl(LinkType type, bool debug,
 +					double freq_hz, uint16_t chan_flags,
-+					double sample_rate_hz);
++					double sample_rate_hz, bool use_sample_time);
  			int general_work(int noutput, gr_vector_int& ninput_items,
  					gr_vector_const_void_star& input_items,
  					gr_vector_void_star& output_items );
-@@ -68,9 +74,10 @@ namespace foo {
+@@ -68,9 +75,10 @@ namespace foo {
  		uint32_t bitmap;
  		uint8_t  flags;
  		uint8_t  rate;
@@ -196,7 +209,7 @@ index b12518e..558b8f9 100644
  	};
  	#pragma pack(pop)
 diff --git a/python/bindings/wireshark_connector_python.cc b/python/bindings/wireshark_connector_python.cc
-index f2e890f..79a2ec5 100644
+index f2e890f..7817149 100644
 --- a/python/bindings/wireshark_connector_python.cc
 +++ b/python/bindings/wireshark_connector_python.cc
 @@ -14,7 +14,7 @@
@@ -204,17 +217,18 @@ index f2e890f..79a2ec5 100644
  /* BINDTOOL_USE_PYGCCXML(0)                                                        */
  /* BINDTOOL_HEADER_FILE(wireshark_connector.h)                                        */
 -/* BINDTOOL_HEADER_FILE_HASH(fcd645d2eb8f7772de5e8ded1ce89be8)                     */
-+/* BINDTOOL_HEADER_FILE_HASH(6995f2e11de6543a51adb254b6ef67e1)                     */
++/* BINDTOOL_HEADER_FILE_HASH(610ba552936ba6820972fa0215a03096)                     */
  /***********************************************************************************/
  
  #include <pybind11/complex.h>
-@@ -42,6 +42,9 @@ void bind_wireshark_connector(py::module& m)
+@@ -42,6 +42,10 @@ void bind_wireshark_connector(py::module& m)
          .def(py::init(&wireshark_connector::make),
               py::arg("type"),
               py::arg("debug") = false,
 +             py::arg("freq_hz") = 2412e6,
 +             py::arg("chan_flags") = 0x00c0,
 +             py::arg("sample_rate_hz") = 20e6,
++             py::arg("use_sample_time") = true,
               D(wireshark_connector, make))
  
  

@@ -39,6 +39,7 @@ class FlowgraphContractTests(unittest.TestCase):
         self.assertIn("freq_hz: freq", text)
         self.assertIn("chan_flags: '192'", text)
         self.assertIn("sample_rate_hz: samp_rate", text)
+        self.assertIn("use_sample_time: 'False'", text)
 
     def test_rx_passes_frequency_to_wireshark(self):
         text = (ROOT / "src" / "python" / "cdig80211" / "rx.py").read_text(
@@ -48,6 +49,7 @@ class FlowgraphContractTests(unittest.TestCase):
         self.assertIn("centre_frequency_hz", text)
         self.assertIn("0x00C0", text)
         self.assertIn("samp_rate_hz", text)
+        self.assertIn("use_sample_time=iq_path is not None", text)
 
     def test_setup_applies_radiotap_and_timestamp_patches(self):
         setup = (ROOT / "environment" / "setup.sh").read_text(encoding="utf-8")
@@ -65,6 +67,7 @@ class FlowgraphContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("frame_sample", foo)
         self.assertIn("sample_rate_hz", foo)
+        self.assertIn("use_sample_time", foo)
         self.assertIn("frame_sample", ieee)
 
     def test_flowgraphs_enable_realtime_scheduling(self):
@@ -87,6 +90,26 @@ class FlowgraphContractTests(unittest.TestCase):
         )
         self.assertIn("--realtime", text)
         self.assertIn("--replay-realtime", text)
+
+    def test_receiver_has_rate_and_phy_telemetry_labels(self):
+        text = self.read("wifi_rx_pluto_24.grc")
+        self.assertIn("id: variable_qtgui_label", text)
+        self.assertIn("pluto_rate_label", text)
+        self.assertIn("last_phy_label", text)
+        self.assertIn("blocks_probe_rate_0", text)
+        self.assertIn("epy_rate_adapter", text)
+        self.assertIn("rate_avg", text)
+        self.assertIn("blocks_msg_pair_to_var_0", text)
+        self.assertIn("blocks_msg_meta_to_pair_1", text)
+
+    def test_rx_has_pluto_preflight_and_encoding_summary(self):
+        text = (ROOT / "src" / "python" / "cdig80211" / "rx.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("_preflight_pluto", text)
+        self.assertIn("encoding_counter", text)
+        self.assertIn("format_encoding_summary", text)
+        self.assertIn("QAM64 3/4", text)
 
 
 if __name__ == "__main__":

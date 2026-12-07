@@ -1,6 +1,6 @@
 ## Source & Front-End
 
-* **`iio_pluto_source`**: Streams live complex baseband samples (`fc32`, 8 bytes/sample) at 20 MSps across 2.412–2.472 GHz (Channels 1–13) with 60 dB manual RF gain, quadrature and DC offset corrections, `Auto` filter, and a `32768 * 3` sample buffer.
+* **`iio_pluto_source`**: Streams live complex baseband samples (`fc32`, 8 bytes/sample) at 20 MSps across 2.412–2.472 GHz (Channels 1–13) with 60 dB manual RF gain, quadrature and DC offset corrections, `Auto` filter, and a `32768 * 3` sample buffer. The Pluto is a USB 2.0 device, so a 20 MSps stream exceeds the link and drops samples; expect ~3–5 MSps delivered.
 * **`blocks_file_source`**: Replaces the Pluto source when `--iq FILE` is used, reading headerless interleaved `fc32` samples for offline replay (supports `--repeat`).
 
 ## Frame Detection
@@ -35,12 +35,14 @@
 
 ## MAC Decoding & Parsing
 
-* **`ieee802_11_decode_mac`**: Reads `frame bytes` and `encoding` tags, demaps constellation decisions into bits, deinterleaves, Viterbi-decodes, descrambles using the service-field seed, checks the 4-byte CRC-32 FCS, and outputs valid frames as PDUs (`dlt = 105`).
+* **`ieee802_11_decode_mac`**: Reads `frame bytes` and `encoding` tags, demaps constellation decisions into bits, deinterleaves, Viterbi-decodes, descrambles using the service-field seed, checks the 4-byte CRC-32 FCS, and outputs valid frames as PDUs (`dlt = 105`). All eight 802.11g encodings are supported, including QAM16/QAM64; the paper's reported results are PSK-only.
 * **`ieee802_11_parse_mac`**: Reads the MAC header to extract frame type/subtype, duration, addresses 1–3, sequence number, and SSID, then prints a summary.
 
 ## Output & Diagnostics
 
 * **`blocks_message_debug`**: Prints PDU metadata and payload text to the console.
-* **`foo_wireshark_connector`**: Prepends PCAP global and radiotap headers (`dlt = 127`). The radiotap header carries the configured centre frequency (e.g. `2412` MHz for channel 1) with 2.4 GHz/OFDM channel flags, maps `encoding` to the data rate, and writes the PHY `snr` as a signed, clamped dBm-like signal value (it is an SNR-derived figure, not a calibrated RSSI) to form a PCAP byte stream. PCAP timestamps use the `frame_sample` metadata (absolute input sample index) divided by the configured sample rate, so airtime spacing survives fast offline replay. `gr-foo` is patched by `environment/patches/gr-foo-radiotap.patch` and `gr-ieee802-11` by `environment/patches/gr-ieee802-11-timestamps.patch` to provide this behaviour.
+* **`blocks_probe_rate` + `epy_rate_adapter` + `blocks_msgpair_to_var`**: Taps the Pluto source. The probe emits `(name, {rate_now, rate_avg})`; the embedded `epy_rate_adapter` extracts `rate_avg` and emits a simple pair, which `blocks_msgpair_to_var` stores for the **Pluto input** QT GUI Label (delivered MSps and estimated drop percentage).
+* **`blocks_msg_meta_to_pair` (encoding) + `blocks_msgpair_to_var`**: Reads the `encoding` metadata directly from the `parse_mac` PDU and updates the **Last PHY** QT GUI Label (BPSK/QPSK/QAM16/QAM64). The CLI additionally prints per-encoding counts and mean SNR.
+* **`foo_wireshark_connector`**: Prepends PCAP global and radiotap headers (`dlt = 127`). The radiotap header carries the configured centre frequency (e.g. `2412` MHz for channel 1) with 2.4 GHz/OFDM channel flags, maps `encoding` to the data rate, and writes the PHY `snr` as a signed, clamped dBm-like signal value (it is an SNR-derived figure, not a calibrated RSSI) to form a PCAP byte stream. PCAP timestamps use the `frame_sample` metadata (absolute input sample index) divided by the configured sample rate when `use_sample_time` is enabled, so airtime spacing survives fast offline replay; live captures disable it and use host wall-clock time because dropped USB samples are not represented in the index. `gr-foo` is patched by `environment/patches/gr-foo-radiotap.patch` and `gr-ieee802-11` by `environment/patches/gr-ieee802-11-timestamps.patch` to provide this behaviour.
 * **`blocks_file_sink`**: Writes the unbuffered PCAP byte stream directly to `data/captures/wifi.pcap`; the GRC flowgraph creates the capture directory automatically.
 * **`pdu_pdu_to_tagged_stream` & `qtgui_const_sink_x**`: Diagnostic GUI branch that converts equalized symbol vectors into a tagged stream for constellation plotting.

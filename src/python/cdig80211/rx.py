@@ -7,6 +7,96 @@ from pathlib import Path
 
 from .config import ReceiverConfig
 
+ENCODING_INFO: dict[int, tuple[str, int]] = {
+    0: ("BPSK 1/2", 6),
+    1: ("BPSK 3/4", 9),
+    2: ("QPSK 1/2", 12),
+    3: ("QPSK 3/4", 18),
+    4: ("QAM16 1/2", 24),
+    5: ("QAM16 3/4", 36),
+    6: ("QAM64 2/3", 48),
+    7: ("QAM64 3/4", 54),
+}
+
+
+def _encoding_info(code: int) -> tuple[str, int | None]:
+    return ENCODING_INFO.get(code, (f"encoding {code}", None))
+
+
+def format_encoding_summary(
+    counts: dict[int, int],
+    snr_sums: dict[int, float],
+    total: int,
+) -> str:
+    if total == 0:
+        return "decoded frames: 0"
+    parts = []
+    for code in sorted(counts):
+        label, rate = _encoding_info(code)
+        count = counts[code]
+        snr = snr_sums.get(code, 0.0) / count if count else 0.0
+        rate_text = f"{rate} Mbps" if rate is not None else "unknown rate"
+        snr_text = f", mean SNR {snr:.1f} dB" if snr > 0 else ""
+        parts.append(f"{label} ({rate_text}): {count}{snr_text}")
+    return f"decoded frames: {total} | " + "; ".join(parts)
+
+
+def _pluto_usb_device() -> Path | None:
+    for device in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            vendor = (device / "idVendor").read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if vendor == "0456":
+            return device
+    return None
+
+
+def _preflight_pluto(config: ReceiverConfig) -> str:
+    """Resolve the Pluto URI and warn when the USB link is USB 2.0."""
+    from gnuradio import iio
+
+    try:
+        uri = config.uri or iio.get_pluto_uri()
+    except Exception as exc:
+        raise RuntimeError(
+            "PlutoSDR preflight failed: no libiio context; check the USB/network "
+            "connection and `iio_info -s`"
+        ) from exc
+    if not uri:
+        raise RuntimeError(
+            "PlutoSDR preflight failed: no device found; check USB/network and "
+            "`iio_info -s`"
+        )
+
+    if uri.startswith("usb:"):
+        device = _pluto_usb_device()
+        if device is None:
+            print(
+                "WARNING: PlutoSDR preflight could not inspect the USB link; "
+                "if 20 MSps drops, check the cable and port (the Pluto is USB 2.0)",
+                file=sys.stderr,
+            )
+        else:
+            try:
+                speed = int((device / "speed").read_text(encoding="ascii").strip())
+            except (OSError, ValueError):
+                speed = 0
+            if speed and speed < 5000:
+                print(
+                    f"WARNING: PlutoSDR is on a USB 2.0 link ({speed} Mbps); "
+                    "20 MSps will drop samples (typically ~3-5 MSps delivered)",
+                    file=sys.stderr,
+                )
+    return uri
+
+
+def _report_encoding_summary(receiver) -> None:
+    counter = getattr(receiver, "encoding_counter", None)
+    if counter is None:
+        return
+    print(f"PHY: {counter.summary()}", file=sys.stderr)
+
 
 def build_receiver(
     config: ReceiverConfig,
@@ -16,14 +106,47 @@ def build_receiver(
 ):
     """Build a PlutoSDR or file-source receiver.
 
-    Passing iq_path selects an offline fc32 capture instead of the Pluto. This
-    is the primary path when USB streaming cannot sustain 20 MSps.
+    The live Pluto source is the primary path. Passing iq_path selects an
+    offline fc32 capture for controlled diagnostics.
     """
     from gnuradio import blocks, fft, gr, iio
     from gnuradio.fft import window
     import ieee802_11
+    import pmt
 
     config.validate()
+
+    class _EncodingCounter(gr.basic_block):
+        def __init__(self) -> None:
+            super().__init__(name="encoding_counter", in_sig=None, out_sig=None)
+            self.message_port_register_in(pmt.intern("in"))
+            self.set_msg_handler(pmt.intern("in"), self._handle)
+            self.counts: dict[int, int] = {}
+            self.snr_sums: dict[int, float] = {}
+            self.total = 0
+
+        def _handle(self, msg) -> None:
+            try:
+                meta = pmt.to_python(pmt.car(msg))
+                if not isinstance(meta, dict):
+                    meta = dict(meta)
+                code = int(meta.get("encoding", -1))
+                if code < 0:
+                    return
+            except Exception:
+                return
+
+            self.total += 1
+            self.counts[code] = self.counts.get(code, 0) + 1
+            try:
+                snr = float(meta.get("snr", 0.0))
+            except Exception:
+                snr = 0.0
+            if snr > 0.0:
+                self.snr_sums[code] = self.snr_sums.get(code, 0.0) + snr
+
+        def summary(self) -> str:
+            return format_encoding_summary(self.counts, self.snr_sums, self.total)
 
     class _Receiver(gr.top_block):
         def __init__(self) -> None:
@@ -33,6 +156,7 @@ def build_receiver(
             )
 
             self.rate_probe = None
+            self.encoding_counter = _EncodingCounter()
             if iq_path is not None:
                 self.source = blocks.file_source(
                     gr.sizeof_gr_complex, str(Path(iq_path)), bool(repeat)
@@ -46,7 +170,7 @@ def build_receiver(
                 else:
                     self.stream = self.source
             else:
-                uri = config.uri or iio.get_pluto_uri()
+                uri = _preflight_pluto(config)
                 self.source = iio.fmcomms2_source_fc32(uri, [True, True], config.buffer_size)
                 self.source.set_len_tag_key("packet_len")
                 self.source.set_frequency(config.centre_frequency_hz)
@@ -116,6 +240,7 @@ def build_receiver(
 
             self.msg_connect((self.decode_mac, "out"), (self.parse_mac, "in"))
             self.msg_connect((self.parse_mac, "out"), (self.message_debug, "print"))
+            self.msg_connect((self.parse_mac, "out"), (self.encoding_counter, "in"))
 
             self.pcap_enabled = False
             if config.pcap_path:
@@ -134,6 +259,7 @@ def build_receiver(
                     float(config.centre_frequency_hz),
                     0x00C0,
                     float(config.samp_rate_hz),
+                    use_sample_time=iq_path is not None,
                 )
                 self.pcap_sink = blocks.file_sink(gr.sizeof_char, str(pcap), False)
                 self.pcap_sink.set_unbuffered(True)
@@ -165,7 +291,7 @@ def _report_capture_rate(
     if ratio < 0.98:
         print(
             f"WARNING: {summary}; about {(1.0 - ratio) * 100:.1f}% of samples "
-            "are being dropped (relieve USB pressure or use an offline capture)",
+            "are being dropped (check the USB 2.0 link, cable, and host load)",
             file=sys.stderr,
         )
     else:
@@ -177,8 +303,8 @@ def _enable_realtime() -> None:
 
     if gr.enable_realtime_scheduling() != gr.RT_OK:
         print(
-            "WARNING: failed to enable realtime scheduling; run with "
-            "CAP_SYS_NICE or lower --samp-rate",
+            "WARNING: failed to enable realtime scheduling; run with CAP_SYS_NICE "
+            "or reduce host/GUI load",
             file=sys.stderr,
         )
 
@@ -198,20 +324,25 @@ def run(
         _enable_realtime()
 
     start = time.monotonic()
+
+    def report() -> None:
+        _report_capture_rate(receiver, config, time.monotonic() - start)
+        _report_encoding_summary(receiver)
+
     if duration_s is None:
         try:
             receiver.run()
         except KeyboardInterrupt:
-            _report_capture_rate(receiver, config, time.monotonic() - start)
+            report()
             receiver.stop()
             receiver.wait()
             return
-        _report_capture_rate(receiver, config, time.monotonic() - start)
+        report()
         return
     receiver.start()
     try:
         time.sleep(duration_s)
     finally:
-        _report_capture_rate(receiver, config, time.monotonic() - start)
+        report()
         receiver.stop()
         receiver.wait()

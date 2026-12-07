@@ -7,9 +7,10 @@ options:
     comment: Clean 802.11g receiver for a stock ADALM-Pluto. Requires gr-iio, gr-foo,
       and gr-ieee802-11.
     copyright: ''
-    description: 'Receives pure ERP-OFDM 802.11g on 2.4 GHz with a PlutoSDR. The detector
+    description: 'Receives ERP-OFDM 802.11g on 2.4 GHz with a PlutoSDR. The detector
       uses standard GNU Radio blocks; synchronization, equalization, and MAC decoding
-      use gr-ieee802-11. Defaults: channel 1, 20 MSps, BPSK/QPSK only.'
+      use gr-ieee802-11. Defaults: channel 1, 20 MSps. BPSK/QPSK is the paper
+      baseline; QAM16/QAM64 depend on signal quality and the selected equalizer.'
     gen_cmake: 'On'
     gen_linking: dynamic
     generate_options: qt_gui
@@ -66,6 +67,36 @@ blocks:
     coordinate: [168, 12.0]
     rotation: 0
     state: enabled
+- name: pluto_rate_label
+  id: variable_qtgui_label
+  parameters:
+    formatter: 'lambda r: "waiting for samples" if r <= 0 else f"{eng_notation.num_to_str(r)}S/s, drop {100.0 * max(0.0, 1.0 - r / self.samp_rate):.0f}%"'
+    gui_hint: ''
+    label: Pluto input
+    type: real
+    value: '0'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [168, 68.0]
+    rotation: 0
+    state: enabled
+- name: last_phy_label
+  id: variable_qtgui_label
+  parameters:
+    formatter: 'lambda e: "waiting" if int(e) < 0 else ["BPSK 1/2", "BPSK 3/4", "QPSK 1/2", "QPSK 3/4", "QAM16 1/2", "QAM16 3/4", "QAM64 2/3", "QAM64 3/4"][int(e)] if int(e) < 8 else f"encoding {e}"'
+    gui_hint: ''
+    label: Last PHY
+    type: int
+    value: '-1'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [168, 124.0]
+    rotation: 0
+    state: enabled
 - name: freq
   id: variable
   parameters:
@@ -102,7 +133,7 @@ blocks:
 - name: samp_rate
   id: variable
   parameters:
-    comment: 20e6 para 802.11a/g; 10e6 para 802.11p
+    comment: 20 MSps is required for 802.11g; 10 MSps/802.11p is out of scope.
     value: '20000000'
   states:
     bus_sink: false
@@ -287,6 +318,115 @@ blocks:
     coordinate: [3336, 272.0]
     rotation: 0
     state: enabled
+- name: blocks_probe_rate_0
+  id: blocks_probe_rate
+  parameters:
+    affinity: ''
+    alias: ''
+    alpha: '0.15'
+    comment: Measures the Pluto input stream so the GUI can show delivery rate and drops.
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    mintime: '500.0'
+    name: Pluto input
+    type: complex
+    vlen: '1'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3336, 360.0]
+    rotation: 0
+    state: enabled
+- name: epy_rate_adapter
+  id: epy_block
+  parameters:
+    _source_code: |
+      import pmt
+      from gnuradio import gr
+
+
+      class blk(gr.sync_block):
+          """Adapt probe_rate metrics to a pair for msg_pair_to_var."""
+
+          def __init__(self):
+              gr.sync_block.__init__(self, name="pluto_rate_adapter",
+                                     in_sig=None, out_sig=None)
+              self.message_port_register_in(pmt.intern("in"))
+              self.message_port_register_out(pmt.intern("out"))
+              self.set_msg_handler(pmt.intern("in"), self._handle)
+
+          def _handle(self, msg):
+              try:
+                  metrics = pmt.to_python(pmt.cdr(msg))
+                  rate = float(metrics.get("rate_avg", 0.0))
+              except Exception:
+                  return
+              self.message_port_pub(
+                  pmt.intern("out"),
+                  pmt.cons(pmt.intern("rate"), pmt.from_double(rate)),
+              )
+    affinity: ''
+    alias: ''
+    comment: Adapts the probe_rate metric dictionary to a simple rate pair.
+    maxoutbuf: '0'
+    minoutbuf: '0'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3560, 360.0]
+    rotation: 0
+    state: enabled
+- name: blocks_msg_pair_to_var_0
+  id: blocks_msgpair_to_var
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    target: pluto_rate_label
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3784, 360.0]
+    rotation: 0
+    state: enabled
+- name: blocks_msg_meta_to_pair_1
+  id: blocks_msg_meta_to_pair
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: Reads the encoding field directly from the parse_mac PDU.
+    keyin: encoding
+    keyout: encoding
+    maxoutbuf: '0'
+    minoutbuf: '0'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3560, 440.0]
+    rotation: 0
+    state: enabled
+- name: blocks_msg_pair_to_var_1
+  id: blocks_msgpair_to_var
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    target: last_phy_label
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [3784, 440.0]
+    rotation: 0
+    state: enabled
 - name: blocks_moving_average_xx_0
   id: blocks_moving_average_xx
   parameters:
@@ -397,6 +537,7 @@ blocks:
     freq_hz: freq
     chan_flags: '192'
     sample_rate_hz: samp_rate
+    use_sample_time: 'False'
   states:
     bus_sink: false
     bus_source: false
@@ -753,13 +894,18 @@ connections:
 - [ieee802_11_frame_equalizer_0, '0', ieee802_11_decode_mac_0, '0']
 - [ieee802_11_frame_equalizer_0, symbols, pdu_pdu_to_tagged_stream_0, pdus]
 - [ieee802_11_parse_mac_0, out, blocks_message_debug_0, print]
+- [ieee802_11_parse_mac_0, out, blocks_msg_meta_to_pair_1, inmeta]
 - [ieee802_11_parse_mac_0, out, foo_wireshark_connector_0, in]
+- [blocks_msg_meta_to_pair_1, outpair, blocks_msg_pair_to_var_1, inpair]
+- [blocks_probe_rate_0, rate, epy_rate_adapter, in]
+- [epy_rate_adapter, out, blocks_msg_pair_to_var_0, inpair]
 - [ieee802_11_sync_long_0, '0', blocks_stream_to_vector_0, '0']
 - [ieee802_11_sync_short_0, '0', blocks_delay_0, '0']
 - [ieee802_11_sync_short_0, '0', ieee802_11_sync_long_0, '0']
 - [iio_pluto_source_0, '0', blocks_complex_to_mag_squared_0, '0']
 - [iio_pluto_source_0, '0', blocks_delay_0_0, '0']
 - [iio_pluto_source_0, '0', blocks_multiply_xx_0, '0']
+- [iio_pluto_source_0, '0', blocks_probe_rate_0, '0']
 - [pdu_pdu_to_tagged_stream_0, '0', qtgui_const_sink_x_0, '0']
 
 metadata:

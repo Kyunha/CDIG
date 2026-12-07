@@ -54,5 +54,22 @@ class CaptureTelemetryTests(unittest.TestCase):
         self.assertFalse(ReceiverConfig().realtime)
 
 
+class EncodingSummaryTests(unittest.TestCase):
+    def test_encoding_info_covers_all_80211g_rates(self):
+        self.assertEqual(rx.ENCODING_INFO[0], ("BPSK 1/2", 6))
+        self.assertEqual(rx.ENCODING_INFO[4], ("QAM16 1/2", 24))
+        self.assertEqual(rx.ENCODING_INFO[6], ("QAM64 2/3", 48))
+        self.assertEqual(len(rx.ENCODING_INFO), 8)
+
+    def test_empty_summary(self):
+        self.assertEqual(rx.format_encoding_summary({}, {}, 0), "decoded frames: 0")
+
+    def test_summary_includes_qam_and_snr(self):
+        text = rx.format_encoding_summary({0: 2, 4: 3}, {0: 20.0, 4: 54.0}, 5)
+        self.assertIn("decoded frames: 5", text)
+        self.assertIn("BPSK 1/2 (6 Mbps): 2, mean SNR 10.0 dB", text)
+        self.assertIn("QAM16 1/2 (24 Mbps): 3, mean SNR 18.0 dB", text)
+
+
 if __name__ == "__main__":
     unittest.main()

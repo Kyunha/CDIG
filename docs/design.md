@@ -34,24 +34,44 @@ SNR-derived value, not a calibrated RSSI.
 
 ## Capture Telemetry and Replay Pacing
 
-The live path attaches a `blocks.probe_rate` branch to the Pluto source. When a
-run stops, the CLI compares the delivered rate against the 20 MSps target and
-prints `capture rate ...`; below 98% it warns about dropped samples. The probe
-is diagnostic only: it is a sink on a side branch and does not alter the decode
-chain or its tags.
+The live path attaches a `blocks.probe_rate` branch to the Pluto source. The
+probe emits `(name, {rate_now, rate_avg})`; a small embedded
+`epy_rate_adapter` extracts `rate_avg` and emits a simple pair, which
+`blocks.msg_pair_to_var` stores for a `variable_qtgui_label` shown as **Pluto
+input** (rate and estimated drop percentage). The `parse_mac` PDU metadata
+`encoding` is read directly by `blocks.meta_to_pair` + `blocks.msg_pair_to_var`
+to drive a second QT GUI Label, **Last PHY**, showing the most recent
+BPSK/QPSK/QAM16/QAM64 encoding.
+
+When a CLI run stops, it compares the delivered rate against the 20 MSps target
+and prints `capture rate ...`; below 98% it warns about dropped samples. It also
+prints decoded-frame counts and mean SNR per encoding, which makes QAM16/QAM64
+validation explicit. The probe is diagnostic only: it is a sink on a side branch
+and does not alter the decode chain or its tags.
+
+The Pluto enumerates as a USB 2.0 device (480 Mbps). A 20 MSps `fc32` stream is
+640 Mbps, so the link cannot carry it without dropping samples; typical delivery
+is ~3–5 MSps. The telemetry labels make this visible rather than silently
+corrupting captures.
 
 Realtime scheduling is enabled in both GRC flowgraphs and available to the CLI
 as `--realtime`. It maps to `gr.enable_realtime_scheduling()`; if the process
 lacks `CAP_SYS_NICE` the request is reported and capture continues normally.
 
-PCAP timestamps are sample-derived. `sync_short` records the absolute input
-sample index at the short-preamble start; `sync_long` re-emits it as a
-`frame_sample` tag at the frame start, `frame_equalizer` forwards it in its
-metadata dictionary, and gr-foo converts it to seconds using the configured
-sample rate. Because the index comes from the source stream, gaps skipped while
-searching do not compress time. The first frame is anchored to the host wall
-clock, and later frames advance by sample offset, so inter-frame spacing matches
-airtime even when an offline file is processed faster than real time.
+PCAP timestamps have two modes. Offline IQ replay is sample-derived:
+`sync_short` records the absolute input sample index at the short-preamble
+start; `sync_long` re-emits it as a `frame_sample` tag at the frame start,
+`frame_equalizer` forwards it in its metadata dictionary, and gr-foo converts it
+to seconds using the configured sample rate. Because the index comes from the
+source stream, gaps skipped while searching do not compress time. The first
+frame is anchored to the host wall clock, and later frames advance by sample
+offset, so inter-frame spacing matches airtime even when an offline file is
+processed faster than real time. Live Pluto captures use host wall-clock
+timestamps instead: samples dropped by a saturated USB link are not represented
+in the source sample index, so scaling the index would compress time by the drop
+ratio. The CLI selects the mode automatically (`--iq` uses sample-derived
+timestamps; the live source uses wall clock), and the GRC flowgraph sets
+`use_sample_time=False`.
 
 The `--replay-realtime` flag still inserts `blocks.throttle` at the nominal
 sample rate. It does not affect timestamps; it is only useful when a run should
@@ -70,6 +90,14 @@ take capture duration (for example, feeding another consumer in real time).
 | Sync threshold | 0.56 | upstream default |
 | Minimum plateau | 2 | upstream default |
 | Equalizer | LS | configurable 0-3 |
+
+## Modulation Coverage
+
+The upstream decoder supports all eight 802.11g encodings: BPSK 1/2 and 3/4,
+QPSK 1/2 and 3/4, QAM16 1/2 and 3/4, and QAM64 2/3 and 3/4. The paper's reported
+results are PSK-only; QAM16/QAM64 are beyond the paper and depend more strongly
+on the equalizer and SNR. Use `--chan-est 0` (LS), `1` (LMS), `2` (linear
+combination), or `3` (STA) when comparing QAM decode reliability.
 
 ## Offline Test Vector
 
