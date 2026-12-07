@@ -1,0 +1,179 @@
+diff --git a/grc/foo_wireshark_connector.block.yml b/grc/foo_wireshark_connector.block.yml
+index be33e84..dab47a4 100644
+--- a/grc/foo_wireshark_connector.block.yml
++++ b/grc/foo_wireshark_connector.block.yml
+@@ -17,6 +17,16 @@ parameters:
+     default: 'False'
+     options: ['True', 'False']
+     option_labels: [Enable, Disable]
++-   id: freq_hz
++    label: Centre Frequency (Hz)
++    dtype: real
++    default: '2412e6'
++    hide: none
++-   id: chan_flags
++    label: Channel Flags
++    dtype: int
++    default: '192'
++    hide: none
+ 
+ inputs:
+ -   domain: message
+@@ -29,6 +39,6 @@ outputs:
+ 
+ templates:
+     imports: import foo
+-    make: foo.wireshark_connector(${tech}, ${debug})
++    make: foo.wireshark_connector(${tech}, ${debug}, ${freq_hz}, ${chan_flags})
+ 
+ file_format: 1
+diff --git a/include/foo/wireshark_connector.h b/include/foo/wireshark_connector.h
+index 34f84b1..40bd568 100644
+--- a/include/foo/wireshark_connector.h
++++ b/include/foo/wireshark_connector.h
+@@ -19,6 +19,7 @@
+ 
+ #include <foo/api.h>
+ #include <gnuradio/block.h>
++#include <cstdint>
+ 
+ namespace gr {
+ namespace foo {
+@@ -34,7 +35,8 @@ class FOO_API wireshark_connector : virtual public gr::block
+ public:
+ 	
+ 	typedef std::shared_ptr<wireshark_connector> sptr;
+-	static sptr make(LinkType type, bool debug= false);
++	static sptr make(LinkType type, bool debug= false,
++			double freq_hz= 2412e6, uint16_t chan_flags= 0x00c0);
+ };
+ 
+ }  // namespace foo
+diff --git a/lib/wireshark_connector_impl.cc b/lib/wireshark_connector_impl.cc
+index 9d8f80c..a31bb4e 100644
+--- a/lib/wireshark_connector_impl.cc
++++ b/lib/wireshark_connector_impl.cc
+@@ -23,19 +23,24 @@
+ #include <chrono>
+ #include <iostream>
+ #include <iomanip>
++#include <cmath>
++#include <algorithm>
+ 
+ using namespace gr::foo;
+ 
+ 
+ #define dout d_debug && std::cout
+ 
+-wireshark_connector_impl::wireshark_connector_impl(LinkType type, bool debug) :
++wireshark_connector_impl::wireshark_connector_impl(LinkType type, bool debug,
++		double freq_hz, uint16_t chan_flags) :
+ 	block ("wireshark_connector",
+ 			gr::io_signature::make(0, 0, 0),
+ 			gr::io_signature::make(1, 1, sizeof(uint8_t))),
+ 			d_msg_offset(0),
+ 			d_debug(debug),
+-			d_link(type) {
++			d_link(type),
++			d_freq_hz(freq_hz),
++			d_chan_flags(chan_flags) {
+ 
+ 	message_port_register_in(pmt::mp("in"));
+ 
+@@ -105,15 +110,18 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
+ 			}
+ 		}
+ 
+-		uint8_t signal = 0;
+-		uint8_t noise = 0;
++		// radiotap signal/noise are signed 8-bit dBm values. The PHY
++		// metadata only carries an SNR estimate, so clamp it into range
++		// instead of letting high values wrap to negative dBm.
++		int8_t signal = 0;
++		int8_t noise = 0;
+ 
+ 		if(snr >= 0) {
+-			signal = snr;
++			signal = (int8_t) std::max(-128, std::min(127, snr));
+ 			noise = 0;
+ 		} else {
+ 			signal = 0;
+-			noise = -1 * snr;
++			noise = (int8_t) std::max(-128, std::min(127, -1 * snr));
+ 		}
+ 
+ 		// radiotap header
+@@ -123,7 +131,8 @@ wireshark_connector_impl::handle_pdu(pmt::pmt_t pdu) {
+ 		rhdr->bitmap      = 0x0000086e;
+ 		rhdr->flags       = 0;
+ 		rhdr->rate        = rate;
+-		rhdr->channel     = 178;
++		rhdr->channel_freq  = (uint16_t) std::llround(d_freq_hz / 1e6);
++		rhdr->channel_flags = d_chan_flags;
+ 		rhdr->signal      = signal;
+ 		rhdr->noise       = noise;
+ 		rhdr->antenna     = 1;
+@@ -293,6 +302,8 @@ wireshark_connector_impl::general_work(int noutput, gr_vector_int& ninput_items,
+ }
+ 
+ wireshark_connector::sptr
+-wireshark_connector::make(LinkType type, bool debug) {
+-	return gnuradio::get_initial_sptr(new wireshark_connector_impl(type, debug));
++wireshark_connector::make(LinkType type, bool debug, double freq_hz,
++		uint16_t chan_flags) {
++	return gnuradio::get_initial_sptr(
++			new wireshark_connector_impl(type, debug, freq_hz, chan_flags));
+ }
+diff --git a/lib/wireshark_connector_impl.h b/lib/wireshark_connector_impl.h
+index b12518e..fc35249 100644
+--- a/lib/wireshark_connector_impl.h
++++ b/lib/wireshark_connector_impl.h
+@@ -33,8 +33,11 @@ namespace foo {
+ 			int         d_msg_len;
+ 			char*       d_msg;
+ 			LinkType    d_link;
++			double      d_freq_hz;
++			uint16_t    d_chan_flags;
+ 		public:
+-			wireshark_connector_impl(LinkType type, bool debug);
++			wireshark_connector_impl(LinkType type, bool debug,
++					double freq_hz, uint16_t chan_flags);
+ 			int general_work(int noutput, gr_vector_int& ninput_items,
+ 					gr_vector_const_void_star& input_items,
+ 					gr_vector_void_star& output_items );
+@@ -68,9 +71,10 @@ namespace foo {
+ 		uint32_t bitmap;
+ 		uint8_t  flags;
+ 		uint8_t  rate;
+-		uint32_t channel;
+-		uint8_t  signal;
+-		uint8_t  noise;
++		uint16_t channel_freq;
++		uint16_t channel_flags;
++		int8_t   signal;
++		int8_t   noise;
+ 		uint8_t  antenna;
+ 	};
+ 	#pragma pack(pop)
+diff --git a/python/bindings/wireshark_connector_python.cc b/python/bindings/wireshark_connector_python.cc
+index f2e890f..449df49 100644
+--- a/python/bindings/wireshark_connector_python.cc
++++ b/python/bindings/wireshark_connector_python.cc
+@@ -14,7 +14,7 @@
+ /* BINDTOOL_GEN_AUTOMATIC(0)                                                       */
+ /* BINDTOOL_USE_PYGCCXML(0)                                                        */
+ /* BINDTOOL_HEADER_FILE(wireshark_connector.h)                                        */
+-/* BINDTOOL_HEADER_FILE_HASH(fcd645d2eb8f7772de5e8ded1ce89be8)                     */
++/* BINDTOOL_HEADER_FILE_HASH(380050b86d6c02419cee218ea8a2c3de)                     */
+ /***********************************************************************************/
+ 
+ #include <pybind11/complex.h>
+@@ -42,6 +42,8 @@ void bind_wireshark_connector(py::module& m)
+         .def(py::init(&wireshark_connector::make),
+              py::arg("type"),
+              py::arg("debug") = false,
++             py::arg("freq_hz") = 2412e6,
++             py::arg("chan_flags") = 0x00c0,
+              D(wireshark_connector, make))
+ 
+ 

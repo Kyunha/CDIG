@@ -17,7 +17,7 @@ IEEE 802.11g ERP-OFDM receiver for ADALM-Pluto on 2.4 GHz, built with GNU Radio 
 * **Standard:** 2.4 GHz IEEE 802.11g ERP-OFDM only (does not decode 802.11b CCK/DSSS or 5 GHz).
 * **Band & Rate:** Channels 1–13 (default: Ch 1 / 2412 MHz) at 20 MSps (`fc32`).
 * **Modulations:** BPSK 1/2 and QPSK 1/2.
-* **I/O:** Live ADALM-Pluto input or offline `fc32` replay; outputs console PDU logs and Wireshark PCAP files (`data/captures/wifi.pcap`).
+* **I/O:** Live ADALM-Pluto input or offline `fc32` replay; outputs console PDU logs and Wireshark PCAP files (`data/captures/wifi.pcap`). PCAP frames carry a radiotap header with the configured channel frequency (2.4 GHz/OFDM flags) and an SNR-derived signal value (not a calibrated RSSI).
 
 *Note: Streaming 20 MSps over USB on the ADALM-Pluto can drop samples (host limit is ~4 MSps). Use offline `fc32` replay for repeatable tests.*
 

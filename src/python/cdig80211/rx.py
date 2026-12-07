@@ -113,7 +113,9 @@ def build_receiver(
                     ) from exc
                 pcap = Path(config.pcap_path)
                 pcap.parent.mkdir(parents=True, exist_ok=True)
-                self.wireshark = foo.wireshark_connector(127, False)
+                self.wireshark = foo.wireshark_connector(
+                    127, False, float(config.centre_frequency_hz), 0x00C0
+                )
                 self.pcap_sink = blocks.file_sink(gr.sizeof_char, str(pcap), False)
                 self.pcap_sink.set_unbuffered(True)
                 self.msg_connect((self.parse_mac, "out"), (self.wireshark, "in"))

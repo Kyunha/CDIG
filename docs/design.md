@@ -23,6 +23,15 @@ The diagnostic flowgraph `src/grc/frontend_detector.grc` stops after the
 short-preamble detector so the threshold and plateau behavior can be inspected
 without loading gr-ieee802-11 blocks.
 
+## PCAP / Radiotap Output
+
+`gr-foo` is patched at setup time to write correct radiotap metadata into the
+capture. The header carries the receiver's configured centre frequency
+(`2412 MHz` for channel 1 by default) with 2.4 GHz/OFDM channel flags, derives
+the data rate from the PHY `encoding` tag, and stores the PHY `snr` as a signed
+`int8` signal value clamped to `[-128, 127]`. The signal field is an
+SNR-derived value, not a calibrated RSSI.
+
 ## Parameters
 
 | Parameter | Value | Source |

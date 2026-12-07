@@ -43,6 +43,45 @@ for encoding in bpsk qpsk; do
       exit 1
       ;;
   esac
+
+  expected_rate=6
+  if [[ "$encoding" == "qpsk" ]]; then
+    expected_rate=12
+  fi
+
+  if command -v tshark >/dev/null 2>&1; then
+    fields="$(tshark -r "$PCAP" -c 1 -T fields \
+      -e radiotap.datarate -e radiotap.channel.freq \
+      -e radiotap.channel.flags.2ghz -e radiotap.channel.flags.ofdm \
+      -e radiotap.dbm_antsignal 2>/dev/null || true)"
+    IFS=$'\t' read -r rate freq is_2ghz is_ofdm signal <<< "$fields"
+
+    if [[ "$freq" != "2412" ]]; then
+      printf 'radiotap_channel_invalid (%s: %s)\n' "$encoding" "$freq" >&2
+      exit 1
+    fi
+    if [[ "$rate" != "$expected_rate" ]]; then
+      printf 'radiotap_rate_invalid (%s: %s != %s)\n' \
+        "$encoding" "$rate" "$expected_rate" >&2
+      exit 1
+    fi
+    case "$is_2ghz:$is_ofdm" in
+      1:1|True:True|1:True|True:1) ;;
+      *)
+        printf 'radiotap_flags_invalid (%s: 2ghz=%s ofdm=%s)\n' \
+          "$encoding" "$is_2ghz" "$is_ofdm" >&2
+        exit 1
+        ;;
+    esac
+    if ! [[ "$signal" =~ ^-?[0-9]+$ ]]; then
+      printf 'radiotap_signal_missing (%s: %s)\n' "$encoding" "$signal" >&2
+      exit 1
+    fi
+    if (( signal < -128 || signal > 127 )); then
+      printf 'radiotap_signal_invalid (%s: %s)\n' "$encoding" "$signal" >&2
+      exit 1
+    fi
+  fi
 done
 
 printf 'offline_decode_ok\n'

@@ -394,6 +394,8 @@ blocks:
     maxoutbuf: '0'
     minoutbuf: '0'
     tech: '127'
+    freq_hz: freq
+    chan_flags: '192'
   states:
     bus_sink: false
     bus_source: false
