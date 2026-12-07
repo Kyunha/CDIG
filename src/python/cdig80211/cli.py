@@ -54,6 +54,8 @@ def config_from_args(args: argparse.Namespace) -> ReceiverConfig:
         uri=args.uri,
         pcap_path=args.pcap,
         frequency_hz=args.freq,
+        realtime=getattr(args, "realtime", False),
+        replay_realtime=getattr(args, "replay_realtime", False),
     )
 
 
@@ -100,6 +102,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--repeat", action="store_true", help="loop an offline IQ capture until stopped"
     )
     run_parser.add_argument("--duration", type=float, default=None, help="stop after N seconds")
+    run_parser.add_argument(
+        "--realtime",
+        action="store_true",
+        help="request realtime (RT) scheduling before capturing from the Pluto",
+    )
+    run_parser.add_argument(
+        "--replay-realtime",
+        action="store_true",
+        help="pace offline IQ playback at the nominal sample rate (simulates live capture)",
+    )
 
     return parser
 

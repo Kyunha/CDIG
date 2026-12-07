@@ -1,0 +1,128 @@
+diff --git a/lib/frame_equalizer_impl.cc b/lib/frame_equalizer_impl.cc
+index 253489a..e0ac957 100644
+--- a/lib/frame_equalizer_impl.cc
++++ b/lib/frame_equalizer_impl.cc
+@@ -48,7 +48,9 @@ frame_equalizer_impl::frame_equalizer_impl(
+       d_bw(bw),
+       d_frame_bytes(0),
+       d_frame_symbols(0),
+-      d_freq_offset_from_synclong(0.0)
++      d_freq_offset_from_synclong(0.0),
++      d_frame_sample(0),
++      d_frame_sample_valid(false)
+ {
+ 
+     message_port_register_out(pmt::mp("symbols"));
+@@ -147,6 +149,15 @@ int frame_equalizer_impl::general_work(int noutput_items,
+             d_epsilon0 = pmt::to_double(tags.front().value) * d_bw / (2 * M_PI * d_freq);
+             d_er = 0;
+ 
++            d_frame_sample_valid = false;
++            std::vector<gr::tag_t> sample_tags;
++            get_tags_in_window(
++                sample_tags, 0, i, i + 1, pmt::string_to_symbol("frame_sample"));
++            if (sample_tags.size()) {
++                d_frame_sample = pmt::to_uint64(sample_tags.front().value);
++                d_frame_sample_valid = true;
++            }
++
+             dout << "epsilon: " << d_epsilon0 << std::endl;
+         }
+ 
+@@ -230,6 +241,11 @@ int frame_equalizer_impl::general_work(int noutput_items,
+                                      pmt::mp("frequency offset"),
+                                      pmt::from_double(d_freq_offset_from_synclong));
+                 dict = pmt::dict_add(dict, pmt::mp("beta"), pmt::from_double(beta));
++                if (d_frame_sample_valid) {
++                    dict = pmt::dict_add(dict,
++                                         pmt::mp("frame_sample"),
++                                         pmt::from_uint64(d_frame_sample));
++                }
+ 
+                 std::vector<gr_complex> csi = d_equalizer->get_csi();
+                 dict = pmt::dict_add(
+diff --git a/lib/frame_equalizer_impl.h b/lib/frame_equalizer_impl.h
+index b9fe931..9de2ca9 100644
+--- a/lib/frame_equalizer_impl.h
++++ b/lib/frame_equalizer_impl.h
+@@ -22,6 +22,7 @@
+ #include "viterbi_decoder/viterbi_decoder.h"
+ #include <ieee802_11/constellations.h>
+ #include <ieee802_11/frame_equalizer.h>
++#include <cstdint>
+ 
+ namespace gr {
+ namespace ieee802_11 {
+@@ -67,6 +68,8 @@ private:
+     int d_frame_bytes;
+     int d_frame_symbols;
+     int d_frame_encoding;
++    uint64_t d_frame_sample;
++    bool d_frame_sample_valid;
+ 
+     uint8_t d_deinterleaved[48];
+     gr_complex symbols[48];
+diff --git a/lib/sync_long.cc b/lib/sync_long.cc
+index 544fcfd..7c8bc67 100644
+--- a/lib/sync_long.cc
++++ b/lib/sync_long.cc
+@@ -46,6 +46,7 @@ public:
+           d_log(log),
+           d_debug(debug),
+           d_offset(0),
++          d_frame_sample(0),
+           d_state(SYNC),
+           SYNC_LENGTH(sync_length)
+     {
+@@ -89,7 +90,14 @@ public:
+                 if (d_state == COPY) {
+                     d_state = RESET;
+                 }
+-                d_freq_offset_short = pmt::to_double(d_tags.front().value);
++                for (auto tag : d_tags) {
++                    if (tag.key == pmt::string_to_symbol("wifi_start_sample") &&
++                        pmt::is_uint64(tag.value)) {
++                        d_frame_sample = pmt::to_uint64(tag.value);
++                    } else if (tag.key == pmt::string_to_symbol("wifi_start")) {
++                        d_freq_offset_short = pmt::to_double(tag.value);
++                    }
++                }
+             }
+         }
+ 
+@@ -134,6 +142,11 @@ public:
+                                  pmt::string_to_symbol("wifi_start"),
+                                  pmt::from_double(d_freq_offset_short - d_freq_offset),
+                                  pmt::string_to_symbol(name()));
++                    add_item_tag(0,
++                                 nitems_written(0),
++                                 pmt::string_to_symbol("frame_sample"),
++                                 pmt::from_uint64(d_frame_sample),
++                                 pmt::string_to_symbol(name()));
+                 }
+ 
+                 if (rel >= 0 && (rel < 128 || ((rel - 128) % 80) > 15)) {
+@@ -234,6 +247,7 @@ private:
+     int d_count;
+     int d_offset;
+     int d_frame_start;
++    uint64_t d_frame_sample;
+     float d_freq_offset;
+     double d_freq_offset_short;
+ 
+diff --git a/lib/sync_short.cc b/lib/sync_short.cc
+index af0988b..dc21819 100644
+--- a/lib/sync_short.cc
++++ b/lib/sync_short.cc
+@@ -144,6 +144,11 @@ public:
+         const pmt::pmt_t value = pmt::from_double(freq_offset);
+         const pmt::pmt_t srcid = pmt::string_to_symbol(name());
+         add_item_tag(0, item, key, value, srcid);
++        add_item_tag(0,
++                     item,
++                     pmt::string_to_symbol("wifi_start_sample"),
++                     pmt::from_uint64(input_item),
++                     srcid);
+     }
+ 
+ private:

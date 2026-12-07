@@ -9,6 +9,7 @@ BRANCH="${BRANCH:-maint-3.10}"
 GR_FOO_COMMIT="${GR_FOO_COMMIT:-4c2a471b0453b9dca669b2d9dfcbfba6278741d7}"
 GR_IEEE802_11_COMMIT="${GR_IEEE802_11_COMMIT:-ad0598e4a874f4b8e1f391a1e0323e80df2b34ff}"
 GR_FOO_PATCH="${GR_FOO_PATCH:-$ROOT/environment/patches/gr-foo-radiotap.patch}"
+GR_IEEE802_11_PATCH="${GR_IEEE802_11_PATCH:-$ROOT/environment/patches/gr-ieee802-11-timestamps.patch}"
 ENV_FILE="$ROOT/environment/env.sh"
 FISH_ENV_FILE="$ROOT/environment/env.fish"
 BUILD=1
@@ -100,9 +101,15 @@ apply_patch() {
     return 0
   fi
   if ! git -C "$repo_dir" apply --check "$patch_file" >/dev/null 2>&1; then
-    printf 'Patch does not apply cleanly to %s:\n  %s\n' "$repo_dir" "$patch_file" >&2
-    printf 'The pinned commit may have changed; update the patch.\n' >&2
-    exit 1
+    printf 'Existing changes in %s do not match %s; restoring tracked files\n' \
+      "$repo_dir" "$patch_file" >&2
+    git -C "$repo_dir" checkout -- .
+    if ! git -C "$repo_dir" apply --check "$patch_file" >/dev/null 2>&1; then
+      printf 'Patch does not apply cleanly to %s:\n  %s\n' \
+        "$repo_dir" "$patch_file" >&2
+      printf 'The pinned commit may have changed; update the patch.\n' >&2
+      exit 1
+    fi
   fi
   git -C "$repo_dir" apply "$patch_file"
   PATCH_APPLIED=1
@@ -137,21 +144,38 @@ if [[ "$BUILD" -eq 1 ]]; then
   clone_or_update https://github.com/bastibl/gr-ieee802-11.git "$BRANCH" "$GR_IEEE802_11_COMMIT" "$SRC_DIR/gr-ieee802-11"
 fi
 
+FOO_PATCH_APPLIED=0
 if [[ -d "$SRC_DIR/gr-foo/.git" ]]; then
   apply_patch "$SRC_DIR/gr-foo" "$GR_FOO_PATCH"
+  FOO_PATCH_APPLIED="$PATCH_APPLIED"
 elif [[ -f "$GR_FOO_PATCH" ]]; then
   printf 'Warning: %s missing; cannot apply %s (rerun without --no-build)\n' \
     "$SRC_DIR/gr-foo" "$GR_FOO_PATCH" >&2
 fi
 
+PATCH_APPLIED=0
+IEEE802_11_PATCH_APPLIED=0
+if [[ -d "$SRC_DIR/gr-ieee802-11/.git" ]]; then
+  apply_patch "$SRC_DIR/gr-ieee802-11" "$GR_IEEE802_11_PATCH"
+  IEEE802_11_PATCH_APPLIED="$PATCH_APPLIED"
+elif [[ -f "$GR_IEEE802_11_PATCH" ]]; then
+  printf 'Warning: %s missing; cannot apply %s (rerun without --no-build)\n' \
+    "$SRC_DIR/gr-ieee802-11" "$GR_IEEE802_11_PATCH" >&2
+fi
+
 FOO_FORCE=0
-if [[ "$BUILD" -eq 0 && "$PATCH_APPLIED" -eq 1 ]]; then
+IEEE802_11_FORCE=0
+if [[ "$BUILD" -eq 0 && "$FOO_PATCH_APPLIED" -eq 1 ]]; then
   printf 'Radiotap patch was applied; rebuilding gr-foo\n'
   FOO_FORCE=1
 fi
+if [[ "$BUILD" -eq 0 && "$IEEE802_11_PATCH_APPLIED" -eq 1 ]]; then
+  printf 'Timestamp patch was applied; rebuilding gr-ieee802-11\n'
+  IEEE802_11_FORCE=1
+fi
 
 build_oot foo "$SRC_DIR/gr-foo" "$FOO_FORCE"
-build_oot ieee802_11 "$SRC_DIR/gr-ieee802-11"
+build_oot ieee802_11 "$SRC_DIR/gr-ieee802-11" "$IEEE802_11_FORCE"
 
 PY_PATHS=""
 FISH_PY_PATHS=()

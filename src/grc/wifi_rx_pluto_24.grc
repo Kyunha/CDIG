@@ -19,7 +19,7 @@ options:
     output_language: python
     placement: (0,0)
     qt_qss_theme: ''
-    realtime_scheduling: ''
+    realtime_scheduling: '1'
     run: 'True'
     run_command: '{python} -u {filename}'
     run_options: prompt
@@ -396,6 +396,7 @@ blocks:
     tech: '127'
     freq_hz: freq
     chan_flags: '192'
+    sample_rate_hz: samp_rate
   states:
     bus_sink: false
     bus_source: false

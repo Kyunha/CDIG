@@ -32,6 +32,31 @@ the data rate from the PHY `encoding` tag, and stores the PHY `snr` as a signed
 `int8` signal value clamped to `[-128, 127]`. The signal field is an
 SNR-derived value, not a calibrated RSSI.
 
+## Capture Telemetry and Replay Pacing
+
+The live path attaches a `blocks.probe_rate` branch to the Pluto source. When a
+run stops, the CLI compares the delivered rate against the 20 MSps target and
+prints `capture rate ...`; below 98% it warns about dropped samples. The probe
+is diagnostic only: it is a sink on a side branch and does not alter the decode
+chain or its tags.
+
+Realtime scheduling is enabled in both GRC flowgraphs and available to the CLI
+as `--realtime`. It maps to `gr.enable_realtime_scheduling()`; if the process
+lacks `CAP_SYS_NICE` the request is reported and capture continues normally.
+
+PCAP timestamps are sample-derived. `sync_short` records the absolute input
+sample index at the short-preamble start; `sync_long` re-emits it as a
+`frame_sample` tag at the frame start, `frame_equalizer` forwards it in its
+metadata dictionary, and gr-foo converts it to seconds using the configured
+sample rate. Because the index comes from the source stream, gaps skipped while
+searching do not compress time. The first frame is anchored to the host wall
+clock, and later frames advance by sample offset, so inter-frame spacing matches
+airtime even when an offline file is processed faster than real time.
+
+The `--replay-realtime` flag still inserts `blocks.throttle` at the nominal
+sample rate. It does not affect timestamps; it is only useful when a run should
+take capture duration (for example, feeding another consumer in real time).
+
 ## Parameters
 
 | Parameter | Value | Source |

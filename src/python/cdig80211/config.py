@@ -57,6 +57,8 @@ class ReceiverConfig:
     buffer_size: int = 32768 * 3
     pcap_path: Path = field(default_factory=lambda: Path("data/captures/wifi.pcap"))
     frequency_hz: int | None = None
+    realtime: bool = False
+    replay_realtime: bool = False
 
     @property
     def centre_frequency_hz(self) -> int:

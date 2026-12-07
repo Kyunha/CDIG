@@ -8,7 +8,9 @@ source "$ROOT/environment/env.sh"
 IQ="${TMPDIR:-/tmp}/cdig_offline_test.fc32"
 PCAP="${TMPDIR:-/tmp}/cdig_offline_test.pcap"
 LOG="${TMPDIR:-/tmp}/cdig_offline_test.log"
-trap 'rm -f "$IQ" "$PCAP" "$LOG"' EXIT
+LONG_IQ="${TMPDIR:-/tmp}/cdig_offline_long.fc32"
+LONG_PCAP="${TMPDIR:-/tmp}/cdig_offline_long.pcap"
+trap 'rm -f "$IQ" "$PCAP" "$LOG" "$LONG_IQ" "$LONG_PCAP"' EXIT
 
 for encoding in bpsk qpsk; do
   "$ROOT/scripts/generate_test_iq.sh" \
@@ -83,5 +85,35 @@ for encoding in bpsk qpsk; do
     fi
   fi
 done
+
+if command -v tshark >/dev/null 2>&1; then
+  "$PYTHON_BIN" - "$IQ" "$LONG_IQ" <<'PY'
+import sys
+
+source = open(sys.argv[1], "rb").read()
+open(sys.argv[2], "wb").write(source * 50)
+PY
+  "$ROOT/scripts/run_rx.sh" --iq "$LONG_IQ" --pcap "$LONG_PCAP" >/dev/null 2>&1
+  spread="$(
+    tshark -r "$LONG_PCAP" -T fields -e frame.time_relative 2>/dev/null | tail -1
+  )"
+  if [[ -z "$spread" ]]; then
+    printf 'timestamp_spread_missing\n' >&2
+    exit 1
+  fi
+  "$PYTHON_BIN" - "$spread" "$LONG_IQ" <<'PY'
+import os
+import sys
+
+spread = float(sys.argv[1])
+duration = os.path.getsize(sys.argv[2]) / 8 / 20_000_000
+if spread <= 0 or spread > duration * 1.1:
+    print(
+        f"timestamp_spread_invalid (spread={spread:.6f}s duration={duration:.6f}s)",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+PY
+fi
 
 printf 'offline_decode_ok\n'

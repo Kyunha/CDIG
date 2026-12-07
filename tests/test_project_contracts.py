@@ -38,6 +38,7 @@ class FlowgraphContractTests(unittest.TestCase):
         text = self.read("wifi_rx_pluto_24.grc")
         self.assertIn("freq_hz: freq", text)
         self.assertIn("chan_flags: '192'", text)
+        self.assertIn("sample_rate_hz: samp_rate", text)
 
     def test_rx_passes_frequency_to_wireshark(self):
         text = (ROOT / "src" / "python" / "cdig80211" / "rx.py").read_text(
@@ -46,13 +47,46 @@ class FlowgraphContractTests(unittest.TestCase):
         self.assertIn("wireshark_connector(", text)
         self.assertIn("centre_frequency_hz", text)
         self.assertIn("0x00C0", text)
+        self.assertIn("samp_rate_hz", text)
 
-    def test_setup_applies_radiotap_patch(self):
+    def test_setup_applies_radiotap_and_timestamp_patches(self):
         setup = (ROOT / "environment" / "setup.sh").read_text(encoding="utf-8")
         self.assertIn("gr-foo-radiotap.patch", setup)
-        self.assertTrue(
-            (ROOT / "environment" / "patches" / "gr-foo-radiotap.patch").is_file()
+        self.assertIn("gr-ieee802-11-timestamps.patch", setup)
+        for name in ("gr-foo-radiotap.patch", "gr-ieee802-11-timestamps.patch"):
+            self.assertTrue((ROOT / "environment" / "patches" / name).is_file())
+
+    def test_patches_propagate_sample_timestamps(self):
+        foo = (ROOT / "environment" / "patches" / "gr-foo-radiotap.patch").read_text(
+            encoding="utf-8"
         )
+        ieee = (
+            ROOT / "environment" / "patches" / "gr-ieee802-11-timestamps.patch"
+        ).read_text(encoding="utf-8")
+        self.assertIn("frame_sample", foo)
+        self.assertIn("sample_rate_hz", foo)
+        self.assertIn("frame_sample", ieee)
+
+    def test_flowgraphs_enable_realtime_scheduling(self):
+        for name in ("wifi_rx_pluto_24.grc", "frontend_detector.grc"):
+            self.assertIn("realtime_scheduling: '1'", self.read(name))
+
+    def test_rx_probes_live_rate_and_paces_replay(self):
+        text = (ROOT / "src" / "python" / "cdig80211" / "rx.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("probe_rate", text)
+        self.assertIn("rate_probe", text)
+        self.assertIn("blocks.throttle", text)
+        self.assertIn("replay_realtime", text)
+        self.assertIn("enable_realtime_scheduling", text)
+
+    def test_cli_exposes_capture_flags(self):
+        text = (ROOT / "src" / "python" / "cdig80211" / "cli.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--realtime", text)
+        self.assertIn("--replay-realtime", text)
 
 
 if __name__ == "__main__":
